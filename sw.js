@@ -1,13 +1,55 @@
-const VERSION = "691274f50a2a9137";
+const VERSION = "65eeccebeb567f47";
 const ASSETS = [
   "index.html",
-  "src/styles.css",
-  "src/app.js",
-  "src/vendor/jszip.min.js",
-  "src/vendor/lucide.min.js",
+  "home.html",
+  "site.webmanifest",
+  "favicon.svg",
+  "favicon.ico",
   "assets/profile-avatar.jpg",
   "recovered/assets/context-engineering-diagram.jpg",
-  "recovered/assets/mit-genai-pilots.jpg"
+  "recovered/assets/mit-genai-pilots.jpg",
+  "brand/apple-touch-icon.png",
+  "brand/icon-192.png",
+  "brand/icon-96.png",
+  "brand/mark.svg",
+  "brand/og-image.png",
+  "home-assets/article-mode-user-1485.png",
+  "home-assets/channels.png",
+  "home-assets/creator-avatar.webp",
+  "home-assets/douyin.svg",
+  "home-assets/example-comic-mint-bunny-v1.png",
+  "home-assets/github.svg",
+  "home-assets/live-original.webp",
+  "home-assets/live-settings.webp",
+  "home-assets/logo.svg",
+  "home-assets/verified.svg",
+  "home-assets/wechat-public-logo-source.png",
+  "home-assets/wechat-public-qr.jpg",
+  "home-assets/x.svg",
+  "ui-assets/obsidian-entry-framed-v2.png",
+  "docs/guide-assets/guide-live-demo.mp4",
+  "docs/guide-assets/guide-live-poster.jpg",
+  "docs/guide-assets/guide-static-image.jpg",
+  "src/app.js",
+  "src/avatar-upload.js",
+  "src/card-writing.css",
+  "src/card-writing.js",
+  "src/home.css",
+  "src/home.js",
+  "src/live-photo-browser.js",
+  "src/personal-history.js",
+  "src/site-shell.css",
+  "src/site-shell.js",
+  "src/styles.css",
+  "src/toolbar-layout.css",
+  "src/toolbar-layout.js",
+  "src/workspace-layout.css",
+  "src/workspace-layout.js",
+  "src/vendor/html2canvas.min.js",
+  "src/vendor/jszip.min.js",
+  "src/vendor/lucide.min.js",
+  "src/vendor/mp4box.all.min.js",
+  "src/vendor/mp4muxer.js"
 ];
 // VERSION and ASSETS are generated from the published files by build-site.mjs.
 const scope = self.registration.scope;
@@ -20,6 +62,7 @@ self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(cacheName);
     await cache.addAll([...urls].map((url) => new Request(url, { cache: "reload" })));
+    await self.skipWaiting();
   })());
 });
 
