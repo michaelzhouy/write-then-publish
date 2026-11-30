@@ -1,4 +1,4 @@
-const VERSION = "65eeccebeb567f47";
+const VERSION = "a4244945847a5525";
 const ASSETS = [
   "index.html",
   "home.html",
@@ -6,8 +6,6 @@ const ASSETS = [
   "favicon.svg",
   "favicon.ico",
   "assets/profile-avatar.jpg",
-  "recovered/assets/context-engineering-diagram.jpg",
-  "recovered/assets/mit-genai-pilots.jpg",
   "brand/apple-touch-icon.png",
   "brand/icon-192.png",
   "brand/icon-96.png",

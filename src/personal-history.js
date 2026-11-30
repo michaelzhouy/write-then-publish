@@ -11,12 +11,23 @@ async function openLegacyImages() {
 }
 
 async function readLegacyImage(db, reference) {
+  if (isLegacySiteImage(reference)) {
+    const cached = await globalThis.caches?.match(new URL(reference, document.baseURI));
+    if (!cached?.ok) return null;
+    const blob = await cached.blob();
+    return blob.type.startsWith("image/") ? readFileAsDataURL(blob) : null;
+  }
+  if (!reference.startsWith("idb:")) return null;
   if (!db?.objectStoreNames.contains("images")) return null;
   return new Promise((resolve, reject) => {
     const request = db.transaction("images").objectStore("images").get(reference.slice(4));
     request.onsuccess = () => resolve(request.result || null);
     request.onerror = () => reject(request.error);
   });
+}
+
+function isLegacySiteImage(src) {
+  return typeof src === "string" && /^recovered\/assets\/[\w.-]+$/.test(src);
 }
 
 async function mergePersonalHistory(archive, readOriginal) {
@@ -42,10 +53,17 @@ async function mergePersonalHistory(archive, readOriginal) {
       }
       for (const [id, image] of Object.entries(data.images || {})) {
         if (!image || typeof image !== "object") continue;
-        const ref = image.legacyAsset || (image.src?.startsWith("idb:") && image.src);
+        if (!image.src && image.srcKey && !image.legacyAsset) {
+          if (await readImageSource(image.srcKey)) continue;
+          image.src = source.data.images?.[id]?.src || "";
+          delete image.srcKey;
+        }
+        const legacy = image.src?.startsWith("idb:") || isLegacySiteImage(image.src);
+        const ref = image.legacyAsset || (legacy && image.src);
         const src = ref ? await readOriginal(ref) : image.src;
         if (!src && ref) {
           image.src = "";
+          delete image.srcKey;
           image.legacyAsset = ref;
           missing++;
         } else if (typeof src === "string" && src.startsWith("data:image/")) {
