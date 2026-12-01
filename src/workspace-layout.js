@@ -207,6 +207,7 @@
       }
     });
     rail.querySelector('.reference-reset').disabled=readOnly;
+    applyPanelLayout();
     requestAnimationFrame(()=>window.wtpNativeCanvasPreview.refreshLayout());
   }
   for(const button of writing.querySelectorAll('button'))button.addEventListener('click',()=>{arrange();if(modeMenu.matches(':popover-open'))modeMenu.hidePopover();modeButton.focus({preventScroll:true});});

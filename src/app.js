@@ -123,10 +123,10 @@ const BUILT_IN_PROJECT_PREFIX = "guide_";
 const GUIDE_CARDS_PROJECT_ID = `${BUILT_IN_PROJECT_PREFIX}cards`;
 const GUIDE_ARTICLE_PROJECT_ID = `${BUILT_IN_PROJECT_PREFIX}article`;
 const PANEL_LIMITS = {
-  history: { min: 210, max: 380, fallback: 260 },
+  history: { min: 210, max: 500, fallback: 260 },
   editor: { min: 360, fallbackRatio: 0.42 },
 };
-const COMPACT_WORKSPACE_QUERY = "(max-width: 1240px), (any-pointer: coarse) and (max-width: 1366px)";
+const COMPACT_WORKSPACE_QUERY = "(max-width: 820px)";
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -1201,7 +1201,7 @@ function loadPanelLayout() {
     const stored = JSON.parse(localStorage.getItem(PANEL_LAYOUT_STORAGE_KEY) || "{}");
     state.panelLayout.history = clamp(Number(stored.history) || PANEL_LIMITS.history.fallback, PANEL_LIMITS.history.min, PANEL_LIMITS.history.max);
     // 旧版只记像素宽度。首次升级使用自适应比例，之后保留用户拖动的比例。
-    state.panelLayout.editorRatio = clamp(Number(stored.editorRatio) || PANEL_LIMITS.editor.fallbackRatio, 0.2, 0.8);
+    state.panelLayout.editorRatio = clamp(Number(stored.editorRatio) || PANEL_LIMITS.editor.fallbackRatio, 0.01, 0.99);
   } catch {
     state.panelLayout.history = PANEL_LIMITS.history.fallback;
     state.panelLayout.editorRatio = PANEL_LIMITS.editor.fallbackRatio;
@@ -1209,62 +1209,119 @@ function loadPanelLayout() {
 }
 
 function savePanelLayout() {
-  localStorage.setItem(PANEL_LAYOUT_STORAGE_KEY, JSON.stringify(state.panelLayout));
+  try {
+    localStorage.setItem(PANEL_LAYOUT_STORAGE_KEY, JSON.stringify(state.panelLayout));
+  } catch { /* 拖动仍可继续使用；存储不可用时只保留本次窗口的布局。 */ }
+}
+
+function panelResizeBounds(target) {
+  const workspace = els.workspace;
+  const editor = workspace?.querySelector(".editor-panel");
+  const preview = workspace?.querySelector(".preview-panel");
+  const styles = workspace ? getComputedStyle(workspace) : null;
+  const editorMin = parseFloat(styles?.getPropertyValue("--editor-min-width")) || PANEL_LIMITS.editor.min;
+  const previewMin = parseFloat(styles?.getPropertyValue("--preview-min-width")) || 360;
+  if (target === "history") {
+    const rail = workspace?.querySelector(".reference-style-rail");
+    const railStyle = rail ? getComputedStyle(rail) : null;
+    const railWidth = railStyle && railStyle.position !== "fixed" && railStyle.display !== "none" ? rail.getBoundingClientRect().width : 0;
+    const handleWidth = parseFloat(styles?.getPropertyValue("--panel-resizer-width")) || 6;
+    const immersive = document.body.dataset.creationMode === "immersive";
+    const remainingMin = editorMin + railWidth + handleWidth + (immersive ? 0 : previewMin + handleWidth);
+    return {
+      min: PANEL_LIMITS.history.min,
+      max: Math.max(PANEL_LIMITS.history.min, Math.min(PANEL_LIMITS.history.max, (workspace?.clientWidth || 0) - remainingMin)),
+      current: els.historySidebar?.getBoundingClientRect().width || 0,
+    };
+  }
+  const current = editor?.getBoundingClientRect().width || 0;
+  const pairWidth = current + (preview?.getBoundingClientRect().width || 0);
+  return { min: editorMin, max: Math.max(editorMin, pairWidth - previewMin), current, pairWidth };
+}
+
+function panelResizeAvailable(handle) {
+  return handle.getClientRects().length > 0 && (handle.dataset.panelResize !== "history" || els.historySidebar?.classList.contains("open"));
 }
 
 function applyPanelLayout() {
-  els.workspace?.style.setProperty("--history-width", `${Math.round(state.panelLayout.history)}px`);
+  if (!els.workspace) return;
+  const historyBounds = panelResizeBounds("history");
+  // 窗口变小时只约束实际轨道，保留用户上次拖动的偏好，放大后自动恢复。
+  const historyWidth = clamp(state.panelLayout.history, historyBounds.min, historyBounds.max);
+  els.workspace.style.setProperty("--history-width", `${Math.round(historyWidth)}px`);
   const ratio = state.panelLayout.editorRatio;
-  els.workspace?.style.setProperty("--editor-share", `${ratio * 100}fr`);
-  els.workspace?.style.setProperty("--preview-share", `${(1 - ratio) * 100}fr`);
+  els.workspace.style.setProperty("--editor-share", `${ratio * 100}fr`);
+  els.workspace.style.setProperty("--preview-share", `${(1 - ratio) * 100}fr`);
+  els.panelResizers.forEach((handle) => {
+    const bounds = panelResizeBounds(handle.dataset.panelResize);
+    const available = panelResizeAvailable(handle);
+    handle.disabled = !available;
+    handle.setAttribute("aria-disabled", String(!available));
+    handle.setAttribute("aria-valuemin", String(Math.round(bounds.min)));
+    handle.setAttribute("aria-valuemax", String(Math.round(bounds.max)));
+    handle.setAttribute("aria-valuenow", String(Math.round(clamp(bounds.current, bounds.min, bounds.max))));
+    handle.setAttribute("aria-valuetext", `${Math.round(bounds.current)} 像素`);
+  });
+}
+
+function resizePanelTo(target, width) {
+  const bounds = panelResizeBounds(target);
+  const nextWidth = clamp(width, bounds.min, bounds.max);
+  if (target === "history") {
+    state.panelLayout.history = nextWidth;
+  } else if (bounds.pairWidth > 0) {
+    state.panelLayout.editorRatio = clamp(nextWidth / bounds.pairWidth, 0.01, 0.99);
+  }
+  applyPanelLayout();
+}
+
+function resizePanelWithKeyboard(event) {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  const handle = event.currentTarget;
+  if (!panelResizeAvailable(handle)) return;
+  event.preventDefault();
+  const bounds = panelResizeBounds(handle.dataset.panelResize);
+  const width = event.key === "Home" ? bounds.min : event.key === "End" ? bounds.max : bounds.current + (event.key === "ArrowRight" ? 16 : -16);
+  resizePanelTo(handle.dataset.panelResize, width);
+  savePanelLayout();
 }
 
 function startPanelResize(event) {
-  const target = event.currentTarget.dataset.panelResize;
-  if (!["history", "editor"].includes(target)) return;
-  if (window.matchMedia("(max-width: 760px)").matches) return;
-
-  event.preventDefault();
-  if (target === "history" && !els.historySidebar?.classList.contains("open")) {
-    setHistoryOpen(true);
-  }
-
-  const startX = event.clientX;
-  const editorWidth = els.workspace.querySelector(".editor-panel").getBoundingClientRect().width;
-  const previewWidth = els.workspace.querySelector(".preview-panel").getBoundingClientRect().width;
-  const panelPairWidth = editorWidth + previewWidth;
-  const workspaceRect = els.workspace.getBoundingClientRect();
   const resizeHandle = event.currentTarget;
+  const target = resizeHandle.dataset.panelResize;
+  if (!["history", "editor"].includes(target) || event.button !== 0 || !panelResizeAvailable(resizeHandle)) return;
+  event.preventDefault();
+  const startX = event.clientX;
+  const startWidth = panelResizeBounds(target).current;
+  const pointerId = event.pointerId;
   resizeHandle.classList.add("active");
   document.body.classList.add("resizing-panels");
-  resizeHandle.setPointerCapture?.(event.pointerId);
+  resizeHandle.setPointerCapture?.(pointerId);
 
   const move = (moveEvent) => {
-    if (target === "history") {
-      const nextHistory = moveEvent.clientX - workspaceRect.left;
-      state.panelLayout.history = clamp(nextHistory, PANEL_LIMITS.history.min, PANEL_LIMITS.history.max);
-    } else {
-      const nextEditor = editorWidth + moveEvent.clientX - startX;
-      const previewMin = window.matchMedia("(max-width: 1240px), (any-pointer: coarse) and (max-width: 1366px)").matches ? 320 : 360;
-      const width = clamp(nextEditor, PANEL_LIMITS.editor.min, panelPairWidth - previewMin);
-      state.panelLayout.editorRatio = clamp(width / panelPairWidth, 0.2, 0.8);
-    }
-    applyPanelLayout();
+    if (moveEvent.pointerId !== pointerId) return;
+    if (!panelResizeAvailable(resizeHandle)) return stop();
+    resizePanelTo(target, startWidth + moveEvent.clientX - startX);
   };
 
   const stop = (upEvent) => {
-    resizeHandle.classList.remove("active");
-    document.body.classList.remove("resizing-panels");
-    resizeHandle.releasePointerCapture?.(upEvent.pointerId);
-    savePanelLayout();
+    if (upEvent?.pointerId != null && upEvent.pointerId !== pointerId) return;
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", stop);
     window.removeEventListener("pointercancel", stop);
+    window.removeEventListener("blur", stop);
+    resizeHandle.removeEventListener("lostpointercapture", stop);
+    resizeHandle.classList.remove("active");
+    document.body.classList.remove("resizing-panels");
+    if (resizeHandle.hasPointerCapture?.(pointerId)) resizeHandle.releasePointerCapture(pointerId);
+    savePanelLayout();
   };
 
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", stop);
   window.addEventListener("pointercancel", stop);
+  window.addEventListener("blur", stop);
+  resizeHandle.addEventListener("lostpointercapture", stop);
 }
 
 function debounce(fn, wait = 140) {
@@ -3553,11 +3610,24 @@ function saveProjectStore(projects = state.projects, activeId = state.currentPro
 }
 
 function projectTitleFromData(data) {
-  const contentLine = String(data.content || "")
-    .split("\n")
-    .map((line) => line.replace(/^\s*#+\s*/, "").trim())
-    .find((line) => line && !line.startsWith("[[image:"));
-  return (contentLine || data.displayName || "未命名图文").slice(0, 24);
+  return projectTitleLineFromData(data).slice(0, 24);
+}
+
+function projectTitleLineFromData(data) {
+  for (const rawLine of String(data.content || "").split("\n")) {
+    const line = rawLine.replace(/^\s*#+\s*/, "").trim();
+    if (line && !line.startsWith("[[image:")) return line;
+  }
+  return String(data.displayName || "未命名图文");
+}
+
+function projectHistoryTitle(project) {
+  const title = String(project.title || "");
+  if (isBuiltInProject(project)) return title || "未命名图文";
+  if (title && title.length !== 24) return title;
+  const fullTitle = projectTitleLineFromData(project.data || {});
+  // 仅补全由旧的 24 字规则生成的标题；导入或自定义名称仍按原样显示。
+  return !title || title === fullTitle.slice(0, 24) ? fullTitle : title;
 }
 
 function formatProjectTime(time) {
@@ -3597,6 +3667,7 @@ function updateProjectHistory() {
   for (const project of visibleProjects) {
     const type = projectType(project);
     const builtIn = isBuiltInProject(project);
+    const title = projectHistoryTitle(project);
     const item = document.createElement("div");
     item.className = "history-item";
     item.classList.toggle("built-in", builtIn);
@@ -3605,17 +3676,18 @@ function updateProjectHistory() {
     item.dataset.projectId = project.id;
     item.innerHTML = `
       <button type="button" class="history-open">
-        <span>${escapeHtml(project.title || "未命名图文")}</span>
+        <span class="history-title">${escapeHtml(title)}</span>
         <small><b>${builtIn ? "说明" : projectTypeLabel(type)}</b>${builtIn ? projectTypeLabel(type) : formatProjectTime(project.updatedAt)}</small>
       </button>
       ${
         builtIn
           ? '<span class="history-lock" title="内置说明书不可修改"><i data-lucide="lock"></i></span>'
-          : `<button type="button" class="history-delete" title="删除本地草稿" aria-label="删除 ${escapeHtml(project.title || "未命名图文")}">
+          : `<button type="button" class="history-delete" title="删除本地草稿" aria-label="删除 ${escapeHtml(title)}">
               <i data-lucide="trash-2"></i>
             </button>`
       }
     `;
+    item.querySelector(".history-open").title = title;
     item.querySelector(".history-open").addEventListener("click", () => openProject(project.id));
     item.querySelector(".history-delete")?.addEventListener("click", () => deleteProject(project.id));
     els.projectHistory.append(item);
@@ -3646,6 +3718,7 @@ function setHistoryOpen(open, { userInitiated = false } = {}) {
   els.historyToggle?.setAttribute("aria-label", open ? "收起本地草稿" : "打开本地草稿");
   els.historyToggle?.setAttribute("title", open ? "收起本地草稿" : "打开本地草稿");
   els.historyToggle?.setAttribute("aria-expanded", String(open));
+  applyPanelLayout();
 }
 
 function toggleHistory() {
@@ -13527,6 +13600,7 @@ function bindEvents() {
 
   els.panelResizers.forEach((resizer) => {
     resizer.addEventListener("pointerdown", startPanelResize);
+    resizer.addEventListener("keydown", resizePanelWithKeyboard);
   });
 
   document.querySelectorAll(".toolbar [data-format]").forEach((button) => {
