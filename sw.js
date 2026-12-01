@@ -1,4 +1,4 @@
-const VERSION = "a4244945847a5525";
+const VERSION = "e078695457e5deea";
 const ASSETS = [
   "index.html",
   "home.html",
